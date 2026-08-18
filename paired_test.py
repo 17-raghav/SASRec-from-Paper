@@ -1,33 +1,9 @@
-"""
-Closes the two statistical caveats left open by validate_all.py.
-
-Self-contained: rebuilds sequences, loads the checkpoint (or trains and saves
-one), then runs both tests. Run it exactly like validate_all.py.
-
-  TEST A -- same-user inflation ratios
-      validate_all.py measured the sampled protocol on 5,000 users and the
-      full-catalog protocol on 1,000, so the inflation ratios compared
-      different user samples. An evaluation specialist will spot that. This
-      measures both protocols on the *identical* 1,000 users.
-
-  TEST B -- paired bootstrap under BOTH protocols
-      Both models score the same users, so checking whether two marginal CIs
-      overlap discards the pairing and is badly conservative. This resamples
-      users and recomputes the per-user difference, giving a CI on the
-      difference itself -- under the sampled protocol AND under full-catalog
-      evaluation. The comparison of those two verdicts is the actual finding:
-      the sampled protocol cannot separate the models; full-catalog can.
-
-Runtime ~15 min with a checkpoint, ~50 min if it has to train.
-"""
-
 import os
 import sys
 
 import numpy as np
 import torch
 
-# Works whether this is run as a script or pasted into a notebook cell.
 for _p in (os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else None,
            os.getcwd(), "/content"):
     if _p and _p not in sys.path:
@@ -45,15 +21,7 @@ except ModuleNotFoundError:
         "then run:  !python paired_test.py"
     )
 
-
-
-
-# =============================================================================
-# shared scoring machinery
-# =============================================================================
-
 def full_catalog_ranks(score_fn, uids, train, valid, test, n_items):
-    """Per-user hit@10 and ndcg@10 under exhaustive ranking."""
     all_items = np.arange(1, n_items + 1)
     hits, ndcgs = [], []
     for uid in uids:
@@ -70,7 +38,6 @@ def full_catalog_ranks(score_fn, uids, train, valid, test, n_items):
 
 
 def sampled_ranks(score_fn, uids, train, valid, test, n_items, n_neg=100, seed=42):
-    """Per-user hit@10 and ndcg@10 under the 100-sampled-negative protocol."""
     rng = np.random.default_rng(seed)
     hits, ndcgs = [], []
     for uid in uids:
@@ -91,7 +58,6 @@ def sampled_ranks(score_fn, uids, train, valid, test, n_items, n_neg=100, seed=4
 
 
 def paired_report(a, b, name, label_a, label_b, rng, n_boot=2000):
-    """Bootstrap the mean per-user difference b - a."""
     d = b - a
     idx = rng.integers(0, len(d), (n_boot, len(d)))
     boot = d[idx].mean(axis=1)
@@ -148,7 +114,6 @@ if __name__ == "__main__":
                 torch.tensor(cands, dtype=torch.long, device=DEVICE)
             ).cpu().numpy()
 
-    # One user sample, used for BOTH protocols and BOTH models.
     rng = np.random.default_rng(42)
     pool = [u for u in test if len(train.get(u, [])) > 0]
     uids = rng.choice(pool, size=min(1000, len(pool)), replace=False)
@@ -160,7 +125,6 @@ if __name__ == "__main__":
     sas_f_h, sas_f_n = full_catalog_ranks(sasrec_score, uids, train, valid, test, n_items)
     knn_f_h, knn_f_n = full_catalog_ranks(knn, uids, train, valid, test, n_items)
 
-    # ---------------- TEST A ----------------
     print("\n" + "-" * 68)
     print("TEST A -- inflation ratios on identical users")
     print("-" * 68)
@@ -173,7 +137,6 @@ if __name__ == "__main__":
     print("  NOTE: a flip in point estimates is NOT a rank reversal. Whether each")
     print("  side is separable is tested below -- read that before claiming anything.")
 
-    # ---------------- TEST B ----------------
     print("\n" + "-" * 68)
     print("TEST B -- paired bootstrap on the per-user difference")
     print("-" * 68)
