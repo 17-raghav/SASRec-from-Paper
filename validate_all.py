@@ -1,17 +1,3 @@
-"""
-Validation harness for Project 1.
-
-Every number reported in README.md is re-derived here from the raw data and
-checked against the reported value, printed as PASS / FAIL / RECORD.
-
-  PASS    reported value reproduced within tolerance
-  FAIL    reported value contradicted by this run
-  RECORD  no previously reported value; this run establishes it
-
-Runtime: ~10 min if checkpoint + sequences are on Drive, ~40 min if training
-from scratch on GPU, several hours on CPU.
-"""
-
 import gc
 import json
 import os
@@ -29,7 +15,6 @@ RECENT = 50
 WINDOW = 5
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# Set these if you have the artefacts on Drive; otherwise leave as None.
 CKPT_PATH = "/content/drive/MyDrive/sasrec_5ep.pt"
 SEQ_PATH = "/content/drive/MyDrive/ml25m_sequences.npz"
 
@@ -40,7 +25,6 @@ RESULTS = []
 
 
 def check(name, claimed, actual, tol=0.0, unit=""):
-    """Record a claim check. claimed=None means 'no prior claim, just record'."""
     if claimed is None:
         RESULTS.append(("RECORD", name, f"{actual}{unit}"))
         print(f"  RECORD  {name}: {actual}{unit}")
@@ -57,11 +41,6 @@ def check(name, claimed, actual, tol=0.0, unit=""):
 
 def peak_gb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024
-
-
-# =============================================================================
-# 1 -- DuckDB preprocessing path (validates the SQL, not a pandas stand-in)
-# =============================================================================
 
 def build_sequences(data_dir=DATA_DIR, maxlen=MAXLEN, min_interactions=MIN_INTERACTIONS):
     import duckdb
@@ -120,7 +99,6 @@ def build_sequences(data_dir=DATA_DIR, maxlen=MAXLEN, min_interactions=MIN_INTER
     user_ids = arr["userId"].astype(np.int64)
     item_idx = arr["item_idx"].astype(np.int32)
 
-    # k-core integrity: does the single-pass filter actually satisfy the constraint?
     viol = con.execute(f"""
         SELECT COUNT(*) FROM (
             SELECT movieId FROM core GROUP BY movieId HAVING COUNT(*) < {min_interactions}
@@ -162,17 +140,9 @@ def build_sequences(data_dir=DATA_DIR, maxlen=MAXLEN, min_interactions=MIN_INTER
 
     check("train users", 162541, len(train))
     pk = round(peak_gb(), 2)
-    # Observed 2.9 / 3.88 / 5.0 GB on three different machines with identical
-    # code, so assert the property that matters -- it fits well inside 12GB --
-    # rather than a point value that does not reproduce.
     check("peak memory under 6GB", True, pk < 6.0)
     check("peak memory building sequences (GB)", None, pk, unit=" GB")
     return train, valid, test, n_items
-
-
-# =============================================================================
-# 2 -- k-core threshold table
-# =============================================================================
 
 def threshold_table(data_dir=DATA_DIR):
     import duckdb
@@ -199,11 +169,6 @@ def threshold_table(data_dir=DATA_DIR):
         pct_items = 100 * row[0] / 59047
         check(f"k={k} movies kept", claimed[k], round(pct_items, 1), tol=0.15, unit="%")
     con.close()
-
-
-# =============================================================================
-# 3 -- baselines
-# =============================================================================
 
 def popularity_baseline(train, n_items):
     counts = np.zeros(n_items + 1)
@@ -296,11 +261,6 @@ def evaluate_full(score_fn, train, valid, test, n_items, n_users=1000, n_boot=20
     bn = [ndcgs[rng.integers(0, len(ndcgs), len(ndcgs))].mean() for _ in range(n_boot)]
     return (hits.mean(), np.percentile(bh, [2.5, 97.5]),
             ndcgs.mean(), np.percentile(bn, [2.5, 97.5]))
-
-
-# =============================================================================
-# 4 -- SASRec
-# =============================================================================
 
 class PointWiseFFN(nn.Module):
     def __init__(self, d, dropout):
@@ -405,11 +365,6 @@ def train_sasrec(train, n_items, epochs=5, bs=256, lr=1e-3, **kw):
         print(f"  epoch {ep+1:2d}  loss {avg:.4f}")
     return model, losses
 
-
-# =============================================================================
-# 5 -- SASRec correctness tests (do this before trusting any metric)
-# =============================================================================
-
 def test_no_future_leakage(model, n_items):
     """The causal mask must make position t independent of positions > t.
 
@@ -428,7 +383,6 @@ def test_no_future_leakage(model, n_items):
     print("\n[5] SASRec correctness")
     check("future-leakage drift at midpoint (must be ~0)", 0.0, round(drift, 8), tol=1e-5)
 
-    # Padding must not contribute: leading zeros should not change the last state.
     short = torch.zeros(1, MAXLEN, dtype=torch.long, device=DEVICE)
     short[0, -20:] = torch.randint(1, n_items, (20,), device=DEVICE)
     padded = short.clone()
@@ -436,11 +390,6 @@ def test_no_future_leakage(model, n_items):
         a = model.encode(short)[0, -1].clone()
         b = model.encode(padded)[0, -1].clone()
     check("padding invariance", 0.0, round(float((a - b).abs().max()), 8), tol=1e-6)
-
-
-# =============================================================================
-# main
-# =============================================================================
 
 if __name__ == "__main__":
     print("=" * 70)
@@ -472,7 +421,6 @@ if __name__ == "__main__":
         model, losses = train_sasrec(train, n_items, epochs=5, bs=256)
         check("epoch-1 loss", 0.4732, round(losses[0], 4), tol=0.05)
         check("epoch-5 loss", 0.2514, round(losses[-1], 4), tol=0.05)
-        # Save so paired_test.py and any rerun skip the 40-minute retrain.
         for path in (CKPT_PATH, "sasrec_5ep.pt"):
             try:
                 os.makedirs(os.path.dirname(path), exist_ok=True) if os.path.dirname(path) else None
